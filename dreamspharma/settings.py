@@ -41,7 +41,7 @@ if env_path.exists():
                 # Strip leading/trailing quotes if present
                 if len(val) >= 2 and ((val.startswith('"') and val.endswith('"')) or (val.startswith("'") and val.endswith("'"))):
                     val = val[1:-1]
-                os.environ[key.strip()] = val
+                os.environ.setdefault(key.strip(), val)
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
@@ -61,7 +61,9 @@ CORS_ALLOWED_ORIGINS = [
     "http://localhost:60220",
     "http://127.0.0.1:60220",
     "http://localhost:54648",
-]
+] + [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
 
 CORS_ALLOW_CREDENTIALS = True
 from corsheaders.defaults import default_headers
@@ -95,6 +97,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -204,26 +207,35 @@ CELERY_WORKER_MAX_TASKS_PER_CHILD = 1000  # Prevent memory leaks in workers
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
 
-DATABASES = {
-    'default': {
-        'ENGINE': os.environ.get('DB_ENGINE', 'django.db.backends.postgresql'),
-        'NAME': os.environ.get('DB_NAME', 'pharma'),        
-        'USER': os.environ.get('DB_USER', 'postgres'),      
-        'PASSWORD': os.environ.get('DB_PASSWORD', ''),
-        'HOST': os.environ.get('DB_HOST', 'localhost'),     
-        'PORT': os.environ.get('DB_PORT', '5432'),         
-        # ==================== CONNECTION POOLING ====================
-        # ✅ PRODUCTION FIX #1: Reuse database connections (prevents connection exhaustion)
-        # Without this: Every request creates new DB connection → 100+ users = 100+ connections!
-        # With this: Connection pool reuses existing connections → Massive performance boost
-        'CONN_MAX_AGE': int(os.environ.get('CONN_MAX_AGE', '0')),  # Close connections immediately in development to prevent connection exhaustion
-        'OPTIONS': {
-            'connect_timeout': 10,
-            'keepalives': 1,
-            'keepalives_idle': 30,
+if os.environ.get('DATABASE_URL'):
+    import dj_database_url
+    DATABASES = {
+        'default': dj_database_url.config(
+            conn_max_age=int(os.environ.get('CONN_MAX_AGE', '60')),
+            ssl_require=os.environ.get('DB_SSL_REQUIRE', 'True').lower() == 'true',
+        )
+    }
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': os.environ.get('DB_ENGINE', 'django.db.backends.postgresql'),
+            'NAME': os.environ.get('DB_NAME', 'pharma'),        
+            'USER': os.environ.get('DB_USER', 'postgres'),      
+            'PASSWORD': os.environ.get('DB_PASSWORD', ''),
+            'HOST': os.environ.get('DB_HOST', 'localhost'),     
+            'PORT': os.environ.get('DB_PORT', '5432'),         
+            # ==================== CONNECTION POOLING ====================
+            # ✅ PRODUCTION FIX #1: Reuse database connections (prevents connection exhaustion)
+            # Without this: Every request creates new DB connection → 100+ users = 100+ connections!
+            # With this: Connection pool reuses existing connections → Massive performance boost
+            'CONN_MAX_AGE': int(os.environ.get('CONN_MAX_AGE', '0')),  # Close connections immediately in development to prevent connection exhaustion
+            'OPTIONS': {
+                'connect_timeout': 10,
+                'keepalives': 1,
+                'keepalives_idle': 30,
+            }
         }
     }
-}
 
 # ==================== REDIS CACHE CONFIGURATION ====================
 # ✅ PRODUCTION FIX #2: Persistent, shared cache using Redis
@@ -291,12 +303,24 @@ USE_TZ = True
 
 
 
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
+STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 
 MEDIA_URL = '/media/'
-MEDIA_ROOT=os.path.join(BASE_DIR, 'media')
+MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 
 STATICFILES_DIRS = [os.path.join(BASE_DIR, 'static')]
+
+# ==================== PRODUCTION SECURITY ====================
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+if not DEBUG:
+    SECURE_SSL_REDIRECT = os.environ.get('SECURE_SSL_REDIRECT', 'True').lower() == 'true'
+    SESSION_COOKIE_SECURE = os.environ.get('SESSION_COOKIE_SECURE', 'True').lower() == 'true'
+    CSRF_COOKIE_SECURE = os.environ.get('CSRF_COOKIE_SECURE', 'True').lower() == 'true'
+    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = os.environ.get('SECURE_HSTS_INCLUDE_SUBDOMAINS', 'True').lower() == 'true'
+    SECURE_HSTS_PRELOAD = os.environ.get('SECURE_HSTS_PRELOAD', 'False').lower() == 'true'
+    SECURE_CONTENT_TYPE_NOSNIFF = True
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -309,10 +333,15 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 OTP_EXPIRY_TIME = 600  # 10 minutes in seconds
 
 
-EMAIL_BACKEND = 'sendgrid_backend.SendgridBackend'
+EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
+EMAIL_HOST = os.environ.get('EMAIL_HOST', 'smtp.gmail.com')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True').lower() == 'true'
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'sooryaradhakrishnan2004@gmail.com')
 SENDGRID_API_KEY = os.environ.get('SENDGRID_API_KEY', '')
 SENDGRID_SANDBOX_MODE_IN_DEBUG = False
-DEFAULT_FROM_EMAIL = 'sooryaradhakrishnan2004@gmail.com'
 
 
 # ==================== ERP INTEGRATION ====================
@@ -338,13 +367,14 @@ ERP_TOKEN_REFRESH_HOURS = 23  # Refresh token every 23 hours (before 24-hour exp
 # ✅ PRODUCTION FIX #7: Real-time error monitoring and alerting
 # Without Sentry: Bugs go unnoticed until customers complain
 # With Sentry: Bugs caught immediately with full stack trace, user context, release info
-if not DEBUG:  # Only in production
+SENTRY_DSN = os.environ.get('SENTRY_DSN', '')
+if not DEBUG and SENTRY_DSN:  # Only in production when DSN is configured
     import sentry_sdk
     from sentry_sdk.integrations.django import DjangoIntegration
     from sentry_sdk.integrations.celery import CeleryIntegration
     
     sentry_sdk.init(
-        dsn=os.environ.get('SENTRY_DSN', ''),  # Get from environment
+        dsn=SENTRY_DSN,  # Get from environment
         integrations=[
             DjangoIntegration(),
             CeleryIntegration(),

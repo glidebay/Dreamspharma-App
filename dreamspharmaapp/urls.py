@@ -1,6 +1,3 @@
-# Related Products endpoint
-from django.urls import path
-from .views import related_products
 from django.urls import path
 from . import views
 from .store_views import (

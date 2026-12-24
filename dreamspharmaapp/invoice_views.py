@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib import colors
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
@@ -18,7 +18,6 @@ def _safe(val, default="-"):
         return default
     return str(val)
 
-from reportlab.lib.pagesizes import A4, landscape
 
 def build_invoice_pdf(sales_order, invoice) -> bytes:
     """
